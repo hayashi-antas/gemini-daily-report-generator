@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>日報生成ツール</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        // Tailwindの設定（ビジネスライクな配色）
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#2563eb', // blue-600
+                        primaryHover: '#1d4ed8', // blue-700
+                        bgMain: '#f9fafb', // gray-50
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* 基本的なスタイル調整 */
+        body { font-family: "Helvetica Neue", Arial, "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif; }
+        /* トースト通知のアニメーション */
+        .toast {
+            visibility: hidden;
+            min-width: 250px;
+            background-color: #333;
+            color: #fff;
+            text-align: center;
+            border-radius: 4px;
+            padding: 16px;
+            position: fixed;
+            z-index: 50;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            opacity: 0;
+            transition: opacity 0.3s, bottom 0.3s;
+        }
+        .toast.show {
+            visibility: visible;
+            opacity: 1;
+            bottom: 50px;
+        }
+    </style>
+</head>
+<body class="bg-bgMain text-gray-800 min-h-screen p-4 md:p-8">
+
+    <main class="max-w-3xl mx-auto bg-white shadow-lg rounded-lg overflow-hidden">
+        
+        <header class="bg-primary p-6 text-white">
+            <h1 class="text-2xl font-bold">業務日報生成ツール</h1>
+            <p class="text-sm opacity-90 mt-1">箇条書きから丁寧な日報を自動作成します</p>
+        </header>
+
+        <div class="p-6 space-y-6">
+
+            <section class="space-y-4">
+                <div>
+                    <label for="taskInput" class="block text-sm font-bold text-gray-700 mb-2">
+                        今日やったこと <span class="text-red-500 text-xs">（必須）</span>
+                    </label>
+                    <textarea id="taskInput" rows="5" class="w-full p-3 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition" placeholder="・ログイン画面の実装&#13;&#10;・DBスキーマの修正&#13;&#10;・API仕様の確認"></textarea>
+                    <p class="text-xs text-gray-500 mt-1">箇条書きで入力してください。文頭の記号は自動で削除されます。</p>
+                </div>
+
+                <div>
+                    <label for="learningInput" class="block text-sm font-bold text-gray-700 mb-2">
+                        学び・気づき <span class="text-gray-400 text-xs">（任意）</span>
+                    </label>
+                    <textarea id="learningInput" rows="2" class="w-full p-3 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition" placeholder="新しいライブラリの使い方が分かりました。"></textarea>
+                </div>
+
+                <div>
+                    <label for="planInput" class="block text-sm font-bold text-gray-700 mb-2">
+                        明日の予定 <span class="text-gray-400 text-xs">（任意）</span>
+                    </label>
+                    <textarea id="planInput" rows="2" class="w-full p-3 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition" placeholder="結合テストの実施予定。"></textarea>
+                </div>
+            </section>
+
+            <div class="text-center pt-2">
+                <button id="generateBtn" class="w-full md:w-auto bg-primary hover:bg-primaryHover text-white font-bold py-3 px-8 rounded shadow transition duration-200 transform hover:scale-105">
+                    日報を生成する
+                </button>
+            </div>
+
+            <hr class="border-gray-200">
+
+            <section class="bg-gray-50 p-4 rounded border border-gray-200">
+                <div class="flex justify-between items-center mb-2">
+                    <label for="resultOutput" class="text-sm font-bold text-gray-700">生成結果（編集可能）</label>
+                    <span id="charCount" class="text-xs font-mono text-gray-500 bg-white px-2 py-1 rounded border">現在: 0文字</span>
+                </div>
+                
+                <textarea id="resultOutput" rows="10" class="w-full p-3 border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent font-sans text-base leading-relaxed"></textarea>
+                
+                <div class="mt-4 flex justify-end">
+                    <button id="copyBtn" class="flex items-center gap-2 bg-gray-800 hover:bg-gray-900 text-white font-bold py-2 px-6 rounded transition">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" />
+                        </svg>
+                        クリップボードにコピー
+                    </button>
+                </div>
+            </section>
+
+        </div>
+    </main>
+
+    <div id="toast" class="toast">コピーしました！</div>
+
+    <script>
+        // 定数定義
+        const STORAGE_KEY = 'daily_report_v1_data';
+        const SUFFIXES = ['しました。', 'を実施しました。', 'を行いました。'];
+
+        // DOM要素の取得
+        const taskInput = document.getElementById('taskInput');
+        const learningInput = document.getElementById('learningInput');
+        const planInput = document.getElementById('planInput');
+        const generateBtn = document.getElementById('generateBtn');
+        const resultOutput = document.getElementById('resultOutput');
+        const copyBtn = document.getElementById('copyBtn');
+        const charCount = document.getElementById('charCount');
+        const toast = document.getElementById('toast');
+
+        // ==========================================
+        // 初期化処理
+        // ==========================================
+        document.addEventListener('DOMContentLoaded', () => {
+            loadFromStorage();
+            updateCharCount(); // 初期表示時の文字数カウント
+        });
+
+        // ==========================================
+        // イベントリスナー設定
+        // ==========================================
+        
+        // 入力時の自動保存（デバウンス付き）
+        const handleInput = debounce(() => {
+            saveToStorage();
+        }, 300);
+
+        [taskInput, learningInput, planInput].forEach(el => {
+            el.addEventListener('input', handleInput);
+        });
+
+        // 生成結果の編集時も文字数を更新
+        resultOutput.addEventListener('input', updateCharCount);
+
+        // 生成ボタンクリック
+        generateBtn.addEventListener('click', generateReport);
+
+        // コピーボタンクリック
+        copyBtn.addEventListener('click', copyToClipboard);
+
+
+        // ==========================================
+        // ロジック関数群
+        // ==========================================
+
+        /**
+         * 日報生成のメインロジック
+         */
+        function generateReport() {
+            const rawTask = taskInput.value.trim();
+            const rawLearning = learningInput.value.trim();
+            const rawPlan = planInput.value.trim();
+
+            // 受け入れ基準: 入力が空の場合のアラート
+            if (!rawTask) {
+                alert('「今日やったこと」を入力してください。');
+                return;
+            }
+
+            let report = [];
+
+            // 1. 挨拶
+            report.push('お疲れ様です。本日の業務日報を報告いたします。');
+            report.push(''); // 空行
+
+            // 2. 業務内容の組み立て
+            const lines = rawTask.split('\n');
+            lines.forEach(line => {
+                // 空行は無視
+                if (!line.trim()) return;
+
+                // 前処理: 箇条書き記号の削除
+                // 対応記号: ・ - * 数字. 全角スペース
+                let cleanLine = line.replace(/^[\s　]*([・\-\*]|\d+\.)[\s　]*/, '').trim();
+                
+                if (!cleanLine) return;
+
+                // 文末処理
+                const endings = ['。', '！', '!', 'ます', 'です'];
+                const hasEnding = endings.some(end => cleanLine.endsWith(end));
+
+                if (hasEnding) {
+                    report.push(`・${cleanLine}`);
+                } else {
+                    // ランダムに接尾語を選択
+                    const suffix = SUFFIXES[Math.floor(Math.random() * SUFFIXES.length)];
+                    report.push(`・${cleanLine}${suffix}`);
+                }
+            });
+
+            // 3. 学び・気づき
+            if (rawLearning) {
+                report.push('');
+                report.push('【学び・気づき】');
+                report.push(rawLearning);
+            }
+
+            // 4. 明日の予定
+            if (rawPlan) {
+                report.push('');
+                report.push('【明日の予定】');
+                report.push(rawPlan);
+            }
+
+            // 5. 結び
+            report.push('');
+            report.push('よろしくお願いいたします。');
+
+            // 出力エリアにセット
+            resultOutput.value = report.join('\n');
+            
+            // 文字数更新
+            updateCharCount();
+            
+            // ローカルストレージに結果も含めて保存したくない場合はここはスキップ
+            // 今回は入力項目の保存が要件なので、結果エリアの保存は任意だが、
+            // ユーザビリティ向上のため自動スクロールさせる
+            resultOutput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+
+        /**
+         * 文字数カウント機能
+         */
+        function updateCharCount() {
+            const count = resultOutput.value.length; // 改行も含むJavaScriptのlength
+            charCount.textContent = `現在: ${count}文字`;
+        }
+
+        /**
+         * クリップボードコピー機能
+         * navigator.clipboard と document.execCommand の両対応
+         */
+        function copyToClipboard() {
+            const text = resultOutput.value;
+            if (!text) return;
+
+            // モダンブラウザ対応
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(text)
+                    .then(() => showToast('コピーしました！'))
+                    .catch(err => {
+                        console.error('Async: Could not copy text: ', err);
+                        fallbackCopyTextToClipboard(text);
+                    });
+            } else {
+                // フォールバック（httpやfileプロトコル用）
+                fallbackCopyTextToClipboard(text);
+            }
+        }
+
+        function fallbackCopyTextToClipboard(text) {
+            const textArea = document.createElement("textarea");
+            textArea.value = text;
+            
+            // 画面外に配置
+            textArea.style.top = "0";
+            textArea.style.left = "0";
+            textArea.style.position = "fixed";
+            textArea.style.opacity = "0"; // 見えないように
+
+            document.body.appendChild(textArea);
+            textArea.focus();
+            textArea.select();
+
+            try {
+                const successful = document.execCommand('copy');
+                if (successful) {
+                    showToast('コピーしました！');
+                } else {
+                    showToast('コピーに失敗しました', true);
+                }
+            } catch (err) {
+                console.error('Fallback: Oops, unable to copy', err);
+                showToast('コピーに失敗しました', true);
+            }
+
+            document.body.removeChild(textArea);
+        }
+
+        /**
+         * トースト通知表示
+         */
+        function showToast(message, isError = false) {
+            toast.textContent = message;
+            toast.style.backgroundColor = isError ? '#ef4444' : '#333'; // エラー時は赤
+            toast.className = "toast show";
+            setTimeout(function(){ 
+                toast.className = toast.className.replace("show", ""); 
+            }, 3000);
+        }
+
+        /**
+         * LocalStorage 保存
+         */
+        function saveToStorage() {
+            const data = {
+                task: taskInput.value,
+                learning: learningInput.value,
+                plan: planInput.value
+            };
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+        }
+
+        /**
+         * LocalStorage 読み込み
+         */
+        function loadFromStorage() {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (saved) {
+                try {
+                    const data = JSON.parse(saved);
+                    taskInput.value = data.task || '';
+                    learningInput.value = data.learning || '';
+                    planInput.value = data.plan || '';
+                } catch (e) {
+                    console.error('保存データの読み込みに失敗しました', e);
+                }
+            }
+        }
+
+        /**
+         * ユーティリティ: Debounce関数
+         * 連続するイベント呼び出しを間引く
+         */
+        function debounce(func, wait) {
+            let timeout;
+            return function(...args) {
+                const context = this;
+                clearTimeout(timeout);
+                timeout = setTimeout(() => func.apply(context, args), wait);
+            };
+        }
+    </script>
+</body>
+</html>
